@@ -62,6 +62,7 @@ typedef struct _EPIFLASH_FLASH {
 #define EPIFLASH_BLOCK_ID           0x0080u /* not type 0x18, subtype 0x07 */
 /* These two may pass. They still let IOCTL_EPIFLASH_OFF switch off a light that is on. */
 #define EPIFLASH_BLOCK_FAULT        0x0100u /* any bit in STATUS1..3, or the fault interrupt */
+#define EPIFLASH_BLOCK_REVERSE      0x0400u /* reverse wireless charging is active */
 #define EPIFLASH_BLOCK_IN_USE       0x0200u /* the module or a channel is on, and not by this driver */
 
 #define EPIFLASH_FLAG_POWERED   0x1u

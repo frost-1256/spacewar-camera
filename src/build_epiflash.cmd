@@ -43,9 +43,10 @@ rem /forceInterlockedFunctions-: the out-of-line atomics live in the user-mode C
  /external:I "%KIT%\Include\%VER%\km" /external:I "%KIT%\Include\%VER%\km\crt" /external:I "%KIT%\Include\%VER%\shared" ^
  /external:I "%KIT%\Include\wdf\kmdf\%WDF%" /external:I "%VC%\include" ^
  /Fo"%OBJ%\driver.obj" /Fd"%OBJ%\EpiFlash_cl.pdb" "%SRC%driver\driver.cxx" || exit /b 1
+"%KIT%\bin\%VER%\x64\rc.exe" /nologo /I "%KIT%\Include\%VER%\um" /I "%KIT%\Include\%VER%\shared" /fo "%OBJ%\version.res" "%SRC%driver\version.rc" || exit /b 1
 "%BIN%\link.exe" /NOLOGO /WX /MACHINE:ARM64 /DRIVER /SUBSYSTEM:NATIVE,10.00 /VERSION:10.0 /OSVERSION:10.0 /ENTRY:FxDriverEntry ^
  /INTEGRITYCHECK /NODEFAULTLIB /INCREMENTAL:NO /OPT:REF /OPT:ICF /DYNAMICBASE /NXCOMPAT /RELEASE /DEBUG ^
- /PDB:"%OUT%\EpiFlash.pdb" /OUT:"%PKG%\EpiFlash.sys" "%OBJ%\driver.obj" /LIBPATH:"%KIT%\Lib\%VER%\km\arm64" ^
+ /PDB:"%OUT%\EpiFlash.pdb" /OUT:"%PKG%\EpiFlash.sys" "%OBJ%\driver.obj" "%OBJ%\version.res" /LIBPATH:"%KIT%\Lib\%VER%\km\arm64" ^
  "%KIT%\Lib\wdf\kmdf\arm64\%WDF%\WdfLdr.lib" "%KIT%\Lib\wdf\kmdf\arm64\%WDF%\WdfDriverEntry.lib" ^
  ntoskrnl.lib hal.lib "%KIT%\Lib\%VER%\um\arm64\arm64rt.lib" BufferOverflowFastFailK.lib || exit /b 1
 

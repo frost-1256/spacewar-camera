@@ -16,7 +16,7 @@ using WDFCMRESLIST = void*;
 using PWDFDEVICE_INIT = struct FakeInit*;
 enum WDF_POWER_DEVICE_STATE { WdfPowerDeviceD0 = 1, WdfPowerDeviceD3 = 4, WdfPowerDeviceD3Final = 5 };
 enum WDF_EXECUTION_LEVEL { WdfExecutionLevelInheritFromParent, WdfExecutionLevelPassive };
-enum { WdfIoQueueDispatchSequential = 1 };
+enum { WdfIoQueueDispatchParallel = 1, WdfFalse = 2 };
 
 using EVT_WDF_TIMER = void(WDFTIMER);
 using EVT_WDF_IO_QUEUE_IO_DEVICE_CONTROL = void(WDFQUEUE, WDFREQUEST, size_t, size_t, ULONG);
@@ -34,7 +34,7 @@ struct WDF_PNPPOWER_EVENT_CALLBACKS {
     EVT_WDF_DEVICE_D0_EXIT* EvtDeviceD0Exit;
 };
 struct WDF_TIMER_CONFIG { EVT_WDF_TIMER* Run; BOOLEAN AutomaticSerialization, UseHighResolutionTimer; };
-struct WDF_IO_QUEUE_CONFIG { int Dispatch; EVT_WDF_IO_QUEUE_IO_DEVICE_CONTROL* EvtIoDeviceControl; };
+struct WDF_IO_QUEUE_CONFIG { int Dispatch; int PowerManaged; EVT_WDF_IO_QUEUE_IO_DEVICE_CONTROL* EvtIoDeviceControl; };
 struct WDF_DRIVER_CONFIG { EVT_WDF_DRIVER_DEVICE_ADD* Add; };
 
 struct FakeInit { std::wstring Name, Sddl; bool Secure = false; WDF_PNPPOWER_EVENT_CALLBACKS Power = {}; };
@@ -70,7 +70,7 @@ inline EVT_WDF_DRIVER_DEVICE_ADD* g_add;
 inline void WDF_OBJECT_ATTRIBUTES_INIT(WDF_OBJECT_ATTRIBUTES* a) { *a = {}; }
 inline void WDF_PNPPOWER_EVENT_CALLBACKS_INIT(WDF_PNPPOWER_EVENT_CALLBACKS* c) { *c = {}; }
 inline void WDF_TIMER_CONFIG_INIT(WDF_TIMER_CONFIG* c, EVT_WDF_TIMER* f) { *c = {f, TRUE, FALSE}; }
-inline void WDF_IO_QUEUE_CONFIG_INIT_DEFAULT_QUEUE(WDF_IO_QUEUE_CONFIG* c, int dispatch) { *c = {dispatch, nullptr}; }
+inline void WDF_IO_QUEUE_CONFIG_INIT_DEFAULT_QUEUE(WDF_IO_QUEUE_CONFIG* c, int dispatch) { *c = {dispatch, 0, nullptr}; }
 inline void WDF_DRIVER_CONFIG_INIT(WDF_DRIVER_CONFIG* c, EVT_WDF_DRIVER_DEVICE_ADD* f) { *c = {f}; }
 
 inline NTSTATUS WdfDriverCreate(PDRIVER_OBJECT, PUNICODE_STRING, void*, WDF_DRIVER_CONFIG* c, void*) { g_add = c->Add; return STATUS_SUCCESS; }
@@ -149,7 +149,7 @@ inline WDFOBJECT WdfTimerGetParentObject(WDFTIMER) { return g_device; }
 
 inline NTSTATUS WdfIoQueueCreate(WDFDEVICE d, WDF_IO_QUEUE_CONFIG* c, WDF_OBJECT_ATTRIBUTES* a, void*)
 {
-    CHECK(c->Dispatch == WdfIoQueueDispatchSequential && a->ExecutionLevel == WdfExecutionLevelPassive);
+    CHECK(c->PowerManaged == WdfFalse && c->Dispatch == WdfIoQueueDispatchParallel && a->ExecutionLevel == WdfExecutionLevelPassive);
     d->Queue = {c->EvtIoDeviceControl};
     return STATUS_SUCCESS;
 }

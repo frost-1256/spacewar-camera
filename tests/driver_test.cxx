@@ -368,8 +368,37 @@ static void PowerAndRemoval()
     x.Release();
 }
 
+static void ReverseGuard()
+{
+    for (bool torch : {false, true}) {
+        for (int activeAt : {0, 1, 2}) {
+            System s;
+            s.Load();
+            s.Kernel.PeerActiveAt = activeAt;
+            const NTSTATUS result = torch ? s.Torch(100) : s.Flash(100, 50);
+            CHECK(result == (activeAt ? STATUS_INVALID_DEVICE_STATE : STATUS_SUCCESS));
+            CHECK(s.B.LightOn() == !activeAt && s.NoTimers() == (activeAt != 0));
+            if (activeAt == 1) CHECK(s.B.MmioReads == 0 && s.B.MmioWrites == 0);
+            CHECK(s.Kernel.PeerCalls == (activeAt == 1 ? 1 : 2));
+            CHECK(((s.Status().Blocked & EPIFLASH_BLOCK_REVERSE) != 0) == (activeAt != 0));
+            s.Release();
+        }
+    }
+    System s;
+    s.Load();
+    auto r = std::make_unique<EPIFLASH_PROBE_RESULT>();
+    CHECK(s.Ioctl(IOCTL_EPIFLASH_PROBE, nullptr, 0, r.get(), sizeof(*r)) == STATUS_SUCCESS);
+    CHECK(s.Status().Mode == 0 && s.Kernel.PeerCalls == 0);
+    s.Kernel.PeerActiveAt = 3;
+    CHECK(s.Torch(100) == STATUS_SUCCESS);
+    s.FireWatchTimer();
+    CHECK(!s.B.LightOn() && s.NoTimers() && s.Status().PowerStops == 1 && s.Kernel.PeerCalls == 3);
+    s.Release();
+}
+
 int main()
 {
+    ReverseGuard();
     LoadAndProbe();
     ClosedGate();
     Timed();

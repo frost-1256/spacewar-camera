@@ -37,7 +37,7 @@ int main()
         CHECK((all & t.Bit) == 0 && strcmp(Verdict(t.Bit), "BLOCKED") == 0);
         all |= t.Bit;
     }
-    CHECK(all == 0x3FF);
+    CHECK(all == 0x7FF);
     all = 0;
     for (const BitText& t : kFaultTexts) {
         CHECK((all & t.Bit) == 0);

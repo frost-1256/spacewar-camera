@@ -73,6 +73,7 @@ inline constexpr BitText kBlockTexts[] = {
     {EPIFLASH_BLOCK_READ, "the peripheral could not be read"},
     {EPIFLASH_BLOCK_ID, "the peripheral does not have the ID of the PM8350C flash LED block (0x18/0x07)"},
     {EPIFLASH_BLOCK_FAULT, "a fault bit is set, see the fault registers"},
+    {EPIFLASH_BLOCK_REVERSE, "reverse wireless charging was active at the last check"},
     {EPIFLASH_BLOCK_IN_USE, "the module or a channel is on already ('epiflash torch off' ends that)"},
 };
 // STATUS1 | STATUS2 << 8 | STATUS3 << 16 | INT_RT_STS << 24

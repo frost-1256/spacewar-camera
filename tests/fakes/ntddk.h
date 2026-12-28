@@ -18,6 +18,7 @@
 
 struct FakeKernel {
     Board Hw;
+    int PeerCalls = 0, PeerActiveAt = 0;
     int Irql = 0, WaitLocks = 0, SpinLocks = 0;
     std::multimap<ULONGLONG, std::pair<size_t, ULONG>> Mapped;   // the same page may be mapped twice
     int Maps = 0, FailMap = 0;                      // fail the n-th mapping

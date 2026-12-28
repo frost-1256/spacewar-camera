@@ -21,7 +21,7 @@ using namespace epi::flash;
 static_assert(EPIFLASH_BLOCK_NOT_PROBED == kBlockNotProbed && EPIFLASH_BLOCK_MAP == kBlockMap && EPIFLASH_BLOCK_VERSION == kBlockVersion &&
               EPIFLASH_BLOCK_NO_APID == kBlockNoApid && EPIFLASH_BLOCK_OWNER == kBlockOwner && EPIFLASH_BLOCK_AMBIGUOUS == kBlockAmbiguous &&
               EPIFLASH_BLOCK_READ == kBlockRead && EPIFLASH_BLOCK_ID == kBlockId && EPIFLASH_BLOCK_FAULT == kBlockFault &&
-              EPIFLASH_BLOCK_IN_USE == kBlockInUse && EPIFLASH_NO_APID == kNoApid && EPIFLASH_CHANNELS == kChannels &&
+              EPIFLASH_BLOCK_REVERSE == kBlockReverse && EPIFLASH_BLOCK_IN_USE == kBlockInUse && EPIFLASH_NO_APID == kNoApid && EPIFLASH_CHANNELS == kChannels &&
               EPIFLASH_TORCH_MAX_MA == kTorchMaxMa && EPIFLASH_FLASH_MIN_MA == kFlashMinMa && EPIFLASH_FLASH_MAX_MA == kFlashMaxMa &&
               EPIFLASH_FLASH_MIN_MS == kFlashMinMs && EPIFLASH_FLASH_MAX_MS == kFlashMaxMs && EPIFLASH_TORCH_LIMIT_MS == kTorchLimitMs &&
               EPIFLASH_MODE_TORCH == static_cast<ULONG>(Mode::Torch) && EPIFLASH_MODE_FLASH == static_cast<ULONG>(Mode::Flash), "interface header");
@@ -31,6 +31,9 @@ inline void* operator new(size_t, void* where) noexcept { return where; }
 #else
 #include <new>                  // tests/driver_test.cxx
 #endif
+
+static_assert(sizeof(EPIFLASH_STATUS) == 136 && offsetof(EPIFLASH_STATUS, Version) == 0 &&
+              offsetof(EPIFLASH_STATUS, Mode) == 8, "peer-visible ABI");
 
 namespace {
 
@@ -48,6 +51,44 @@ constexpr ULONG kStopRetryMs = 50;
 // The interrupt registers are never mapped.
 class KernelIo {
 public:
+    // Optional peer. Never called from STATUS/PROBE or under a driver lock.
+    bool QueryReverseChargingActive()
+    {
+#ifdef _KERNEL_MODE
+        if (KeGetCurrentIrql() != PASSIVE_LEVEL) return false;
+        struct PeerStatus { ULONG Version, Flags, Reserved[47], TxOn, Tail[9]; };
+        static_assert(sizeof(PeerStatus) == 236 && offsetof(PeerStatus, Version) == 0 &&
+                      offsetof(PeerStatus, Flags) == 4 && offsetof(PeerStatus, TxOn) == 196, "peer ABI");
+        PeerStatus reply{};
+        UNICODE_STRING path = RTL_CONSTANT_STRING(L"\\Device\\EpiPort");
+        PFILE_OBJECT file = nullptr;
+        PDEVICE_OBJECT device = nullptr;
+        if (!NT_SUCCESS(IoGetDeviceObjectPointer(&path, FILE_READ_DATA, &file, &device))) return false;
+
+        KEVENT done;
+        KeInitializeEvent(&done, NotificationEvent, FALSE);
+        IO_STATUS_BLOCK iosb{};
+        constexpr ULONG code = CTL_CODE(0x8E64u, 0x801u, METHOD_BUFFERED, FILE_READ_ACCESS);
+        PIRP irp = IoBuildDeviceIoControlRequest(code, device, nullptr, 0, &reply, sizeof(reply), FALSE, &done, &iosb);
+        NTSTATUS status = STATUS_INSUFFICIENT_RESOURCES;
+        if (irp) {
+            IoGetNextIrpStackLocation(irp)->FileObject = file;
+            status = IoCallDriver(device, irp);
+            if (status == STATUS_PENDING) {
+                (void)KeWaitForSingleObject(&done, Executive, KernelMode, FALSE, nullptr);
+                status = iosb.Status;
+            }
+        }
+        ObDereferenceObject(file);
+        return NT_SUCCESS(status) && iosb.Information >= sizeof(reply) && reply.Version >= 5 &&
+               ((reply.Flags & 0x400u) != 0 || reply.TxOn != 0);
+#else
+        CHECK(g_k->WaitLocks == 0 && g_k->SpinLocks == 0 && g_k->Irql == 0);
+        ++g_k->PeerCalls;
+        return g_k->PeerActiveAt > 0 && g_k->PeerCalls >= g_k->PeerActiveAt;
+#endif
+    }
+
     WDFSPINLOCK BusLock = nullptr;
 
     bool MapArbiter()
@@ -141,6 +182,7 @@ private:
 struct DeviceContext {
     KernelIo Io;
     FlashHw<KernelIo> Hw{Io};
+    bool ReverseBlocked = false;     // result of the last interlock check
     WDFWAITLOCK HwLock = nullptr;
     WDFTIMER WatchTimer = nullptr;
     WDFTIMER Backstop = nullptr;
@@ -210,7 +252,7 @@ void FillStatus(DeviceContext* context, EPIFLASH_STATUS* status)
         status->CurrentMa = LedMa(hw.Current());
         status->RemainingMs = context->DeadlineUs > now ? static_cast<ULONG>((context->DeadlineUs - now) / 1000) : 0;
     }
-    status->Blocked = hw.Blocked();
+    status->Blocked = hw.Blocked() | (context->ReverseBlocked ? kBlockReverse : 0u);
     status->ArbiterVersion = hw.Version();
     status->Ppid = kPpid;
     status->Apid = hw.Found().Apid;
@@ -281,6 +323,14 @@ NTSTATUS GetInput(WDFREQUEST request, T* value)
     return status;
 }
 
+void StopForReverse(DeviceContext* context)
+{
+    context->ReverseBlocked = true;
+    if (!context->Hw.Armed()) return;
+    if (context->Hw.Stop()) ++context->PowerStops;
+    AfterStop(context);
+}
+
 EVT_WDF_IO_QUEUE_IO_DEVICE_CONTROL EvtDeviceControl;
 void EvtDeviceControl(WDFQUEUE Queue, WDFREQUEST Request, size_t, size_t, ULONG IoControlCode)
 {
@@ -289,7 +339,15 @@ void EvtDeviceControl(WDFQUEUE Queue, WDFREQUEST Request, size_t, size_t, ULONG 
     ULONG_PTR written = 0;
     void* output = nullptr;
     Plan plan;
+    const bool enable = IoControlCode == IOCTL_EPIFLASH_TORCH || IoControlCode == IOCTL_EPIFLASH_FLASH;
+    const bool reverse = enable && context->Io.QueryReverseChargingActive();
     WdfWaitLockAcquire(context->HwLock, nullptr);
+    if (enable) context->ReverseBlocked = reverse;
+    if (reverse) {
+        WdfWaitLockRelease(context->HwLock);
+        WdfRequestCompleteWithInformation(Request, STATUS_INVALID_DEVICE_STATE, 0);
+        return;
+    }
     switch (IoControlCode) {
     case IOCTL_EPIFLASH_PROBE: {
         status = WdfRequestRetrieveOutputBuffer(Request, sizeof(EPIFLASH_PROBE_RESULT), &output, nullptr);
@@ -336,6 +394,12 @@ void EvtDeviceControl(WDFQUEUE Queue, WDFREQUEST Request, size_t, size_t, ULONG 
         break;
     }
     WdfWaitLockRelease(context->HwLock);
+    if (enable && NT_SUCCESS(status) && context->Io.QueryReverseChargingActive()) {
+        WdfWaitLockAcquire(context->HwLock, nullptr);
+        StopForReverse(context);
+        WdfWaitLockRelease(context->HwLock);
+        status = STATUS_INVALID_DEVICE_STATE;
+    }
     WdfRequestCompleteWithInformation(Request, status, written);
 }
 
@@ -347,6 +411,16 @@ void EvtWatchTimer(WDFTIMER Timer)
 {
     DeviceContext* context = GetContext(WdfTimerGetParentObject(Timer));
     WdfWaitLockAcquire(context->HwLock, nullptr);
+    if (context->Hw.Armed() && context->Hw.Current().What == Mode::Torch) {
+        WdfWaitLockRelease(context->HwLock);
+        const bool reverse = context->Io.QueryReverseChargingActive();
+        WdfWaitLockAcquire(context->HwLock, nullptr);
+        if (reverse && context->Hw.Armed() && context->Hw.Current().What == Mode::Torch) {
+            StopForReverse(context);
+            WdfWaitLockRelease(context->HwLock);
+            return;
+        }
+    }
     if (context->Hw.Armed()) {
         if (context->Io.NowUs() >= context->DeadlineUs) {
             if (context->Hw.Stop()) ++context->TimedStops;
@@ -400,11 +474,12 @@ NTSTATUS OnDisplayState(LPCGUID Setting, PVOID Value, ULONG ValueLength, PVOID C
 // ---------------------------------------------------------------------------------------
 // PnP and power
 // ---------------------------------------------------------------------------------------
-// The framework has stopped the queue. After this neither timer runs or is pending.
+// PowerDown closes the hardware gate before timer callbacks are drained.
 void StopEverything(DeviceContext* context)
 {
     WdfWaitLockAcquire(context->HwLock, nullptr);
     if (!context->Hw.Stop()) context->Hw.Kill();
+    context->ReverseBlocked = false;
     context->Hw.PowerDown();                            // now WatchTimer finds nothing to do
     WdfWaitLockRelease(context->HwLock);
     (void)WdfTimerStop(context->WatchTimer, TRUE);      // its callback needs HwLock
@@ -503,7 +578,11 @@ NTSTATUS EvtDeviceAdd(WDFDRIVER, PWDFDEVICE_INIT DeviceInit)
     if (!NT_SUCCESS(status)) return status;
 
     WDF_IO_QUEUE_CONFIG queue;
-    WDF_IO_QUEUE_CONFIG_INIT_DEFAULT_QUEUE(&queue, WdfIoQueueDispatchSequential);
+    // A peer STATUS must dispatch even while our enable request waits for its peer.
+    WDF_IO_QUEUE_CONFIG_INIT_DEFAULT_QUEUE(&queue, WdfIoQueueDispatchParallel);
+    // Do not strand a synchronous peer STATUS behind D0 exit. Local power
+    // state is checked under the wait lock before accessing hardware.
+    queue.PowerManaged = WdfFalse;
     queue.EvtIoDeviceControl = EvtDeviceControl;
     WDF_OBJECT_ATTRIBUTES_INIT(&attributes);
     attributes.ExecutionLevel = WdfExecutionLevelPassive;

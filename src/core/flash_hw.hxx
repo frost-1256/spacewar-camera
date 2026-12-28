@@ -30,6 +30,7 @@ enum GateBlock : uint32_t {
     kBlockId = 0x0080,
     kBlockFault = 0x0100,
     kBlockInUse = 0x0200,
+    kBlockReverse = 0x0400u,
 };
 // With one of these alone, a light that is on may still be switched off.
 inline constexpr uint32_t kPassing = kBlockFault | kBlockInUse;
