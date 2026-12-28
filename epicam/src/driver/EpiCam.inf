@@ -1,0 +1,57 @@
+; SPDX-License-Identifier: MIT
+; EpiCam.inf - camera platform diagnostics of the Nothing Phone (1) "spacewar" (SM7325)
+; Independent open-source driver based on reverse engineering.
+;
+; ROOT\EPICAM : devnode made by hand (devcon install, devgen), with an unchanged DSDT
+
+[Version]
+Signature   = "$Windows NT$"
+Class       = System
+ClassGuid   = {4d36e97d-e325-11ce-bfc1-08002be10318}
+Provider    = %ProviderName%
+DriverVer   = 12/28/2026,1.0.1.0
+CatalogFile = epicam.cat
+PnpLockdown = 1
+
+[SourceDisksNames]
+1 = %DiskName%
+
+[SourceDisksFiles]
+EpiCam.sys = 1
+
+[DestinationDirs]
+EpiCam.CopyFiles = 13
+
+[Manufacturer]
+%ProviderName% = EpiCam, NTarm64.10.0...22000
+
+[EpiCam.NTarm64.10.0...22000]
+%DeviceDesc% = EpiCam_Device, ROOT\EPICAM
+
+[EpiCam_Device.NT]
+CopyFiles = EpiCam.CopyFiles
+
+[EpiCam.CopyFiles]
+EpiCam.sys
+
+[EpiCam_Device.NT.Services]
+AddService = EpiCam, 0x00000002, EpiCam.Service
+
+[EpiCam.Service]
+DisplayName   = %ServiceName%
+ServiceType   = 1       ; SERVICE_KERNEL_DRIVER
+StartType     = 3       ; SERVICE_DEMAND_START
+ErrorControl  = 1       ; SERVICE_ERROR_NORMAL
+ServiceBinary = %13%\EpiCam.sys
+
+[EpiCam_Device.NT.Wdf]
+KmdfService = EpiCam, EpiCam.Wdf
+
+[EpiCam.Wdf]
+KmdfLibraryVersion = 1.31
+
+[Strings]
+ProviderName = "spacewar-woa"
+DiskName     = "Nothing Phone (1) Camera Install Disk"
+DeviceDesc   = "Nothing Phone (1) Camera Platform (EpiCam)"
+ServiceName  = "Nothing Phone (1) Camera Platform (EpiCam)"

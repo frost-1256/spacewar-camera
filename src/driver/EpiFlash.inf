@@ -1,0 +1,56 @@
+; SPDX-License-Identifier: MIT
+; EpiFlash.inf - rear flash LED (PM8350C) of the Nothing Phone (1) "spacewar" (SM7325)
+;
+; ROOT\EPIFLASH : devnode made by hand (devcon install, devgen), with an unchanged DSDT
+
+[Version]
+Signature   = "$Windows NT$"
+Class       = System
+ClassGuid   = {4d36e97d-e325-11ce-bfc1-08002be10318}
+Provider    = %ProviderName%
+DriverVer   = 12/28/2026,1.0.0.2
+CatalogFile = epiflash.cat
+PnpLockdown = 1
+
+[SourceDisksNames]
+1 = %DiskName%
+
+[SourceDisksFiles]
+EpiFlash.sys = 1
+
+[DestinationDirs]
+EpiFlash.CopyFiles = 13
+
+[Manufacturer]
+%ProviderName% = EpiFlash, NTarm64.10.0...22000
+
+[EpiFlash.NTarm64.10.0...22000]
+%DeviceDesc% = EpiFlash_Device, ROOT\EPIFLASH
+
+[EpiFlash_Device.NT]
+CopyFiles = EpiFlash.CopyFiles
+
+[EpiFlash.CopyFiles]
+EpiFlash.sys
+
+[EpiFlash_Device.NT.Services]
+AddService = EpiFlash, 0x00000002, EpiFlash.Service
+
+[EpiFlash.Service]
+DisplayName   = %ServiceName%
+ServiceType   = 1       ; SERVICE_KERNEL_DRIVER
+StartType     = 3       ; SERVICE_DEMAND_START
+ErrorControl  = 1       ; SERVICE_ERROR_NORMAL
+ServiceBinary = %13%\EpiFlash.sys
+
+[EpiFlash_Device.NT.Wdf]
+KmdfService = EpiFlash, EpiFlash.Wdf
+
+[EpiFlash.Wdf]
+KmdfLibraryVersion = 1.31
+
+[Strings]
+ProviderName = "spacewar-woa"
+DiskName     = "Nothing Phone (1) Flash Install Disk"
+DeviceDesc   = "Nothing Phone (1) Flash LED"
+ServiceName  = "Nothing Phone (1) Flash LED (PM8350C)"

@@ -1,0 +1,4 @@
+# Build outputs (keep the reports only)
+build/*
+!build/REPORT*.md
+__pycache__/
