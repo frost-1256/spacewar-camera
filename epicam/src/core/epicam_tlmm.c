@@ -4,7 +4,7 @@
 // that matter are changed. A supply that was already on belongs to somebody else and is never switched.
 #include "epicam_internal.h"
 
-static uint32_t gpio_of(const struct epc_core* core, uint32_t role) { return role == EPC_ROLE_VAF && core->Sensor == EPC_WIDE ? 96u : epc_sensor_table[core->Sensor].Gpio[role]; }
+static uint32_t gpio_of(const struct epc_core* core, uint32_t role) { return role == EPC_ROLE_VAF ? g_cam_active_soc_profile->Sensors[core->Sensor].VcmVafGpio : epc_sensor_table[core->Sensor].Gpio[role]; }
 static uint32_t function_of(uint32_t ctl) { return (ctl & EPC_CTL_FUNC) >> 2; }
 static int drives(uint32_t ctl) { return (ctl & (EPC_CTL_FUNC | EPC_CTL_OE)) == EPC_CTL_OE; }
 static int is_supply(uint32_t role) { return role >= EPC_ROLE_VANA && role <= EPC_ROLE_VAF; }

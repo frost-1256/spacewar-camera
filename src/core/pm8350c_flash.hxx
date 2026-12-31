@@ -8,10 +8,10 @@
 namespace epi {
 namespace flash {
 
-inline constexpr uint32_t kPpid = 0x2EE;                    // slave 2, peripheral 0xEE
-inline constexpr uint32_t kBase = 0xEE00;
-inline constexpr uint16_t kExpectedId = 0x1807;             // PERPH_TYPE << 8 | PERPH_SUBTYPE
-inline constexpr uint32_t kChannels = 4;
+inline constexpr uint32_t kPpid = cam::kActiveCamSocProfile.flash.ppid;             // slave 2, peripheral 0xEE
+inline constexpr uint32_t kBase = cam::kActiveCamSocProfile.flash.periphBase;
+inline constexpr uint16_t kExpectedId = cam::kActiveCamSocProfile.flash.expectedId; // PERPH_TYPE << 8 | PERPH_SUBTYPE
+inline constexpr uint32_t kChannels = cam::kActiveCamSocProfile.flash.channels;
 
 namespace reg {
 inline constexpr uint32_t kRevision1 = 0x00, kRevision2 = 0x01, kType = 0x04, kSubtype = 0x05;
@@ -22,7 +22,7 @@ inline constexpr uint32_t kModuleEnable = 0x46, kResolution = 0x49, kStrobe = 0x
 inline constexpr uint8_t kModuleOn = 0x80;
 inline constexpr uint8_t kAllChannels = 0x0F;
 // The phone has one LED, on channels 0 and 3. On 1 and 2 there is nothing: switched on, they report an open circuit.
-inline constexpr uint8_t kLedChannels = 0x09;
+inline constexpr uint8_t kLedChannels = cam::kActiveCamSocProfile.flash.ledChannels;
 constexpr bool HasLed(uint32_t channel) { return (kLedChannels >> channel & 1) != 0; }
 inline constexpr uint8_t kTimerOn = 0x80, kTargetMask = 0x7F;
 inline constexpr uint8_t kStrobeMask = 0x74;                // trigger configuration 6:4, bit 2: strobe by the GPIO
@@ -45,8 +45,11 @@ constexpr bool Drives(uint32_t r, uint8_t value)
 }
 
 // Limits for the current of the LED, the sum of its two channels.
-inline constexpr uint32_t kTorchMaxMa = 300, kFlashMinMa = 100, kFlashMaxMa = 1000;
-inline constexpr uint32_t kFlashMinMs = 10, kFlashMaxMs = 500;
+inline constexpr uint32_t kTorchMaxMa = cam::kActiveCamSocProfile.flash.torchMaxMa;
+inline constexpr uint32_t kFlashMinMa = cam::kActiveCamSocProfile.flash.flashMinMa;
+inline constexpr uint32_t kFlashMaxMa = cam::kActiveCamSocProfile.flash.flashMaxMa;
+inline constexpr uint32_t kFlashMinMs = cam::kActiveCamSocProfile.flash.flashMinMs;
+inline constexpr uint32_t kFlashMaxMs = cam::kActiveCamSocProfile.flash.flashMaxMs;
 inline constexpr uint32_t kTimerMaxMs = 1280, kTimerStepMs = 10;    // qcom,duration-ms
 inline constexpr uint32_t kTimerMarginMs = 50;              // the hardware timer only ends what the driver did not
 inline constexpr uint32_t kTorchLimitMs = 600000;

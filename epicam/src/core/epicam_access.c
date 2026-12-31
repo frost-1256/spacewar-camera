@@ -57,7 +57,7 @@ int epc_may_write(enum epc_mode mode, uint32_t sensor, uint32_t flags, uint32_t 
     if ((mode != EPC_MODE_PROBE && !receiver) || sensor >= EPC_SENSOR_COUNT) return 0;
     info = &epc_sensor_table[sensor];
     if (mode == EPC_MODE_CAPTURE && sensor != EPC_FRONT && (flags & EPC_FOCUS_FLAGS)) {
-        const uint32_t vaf = sensor == EPC_WIDE ? 96u : 71u;
+        const uint32_t vaf = g_cam_active_soc_profile->Sensors[sensor].VcmVafGpio;
         if (address == EPC_TLMM_CTL(vaf) || address == EPC_TLMM_IO(vaf)) return 1;
     }
     if (address >= EPC_CCI_PHYS(info->Cci) && address < EPC_CCI_PHYS(info->Cci) + EPC_PAGE)

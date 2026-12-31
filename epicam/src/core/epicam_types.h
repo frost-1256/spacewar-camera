@@ -3,6 +3,7 @@
 // Results that the core fills in, the driver hands out and epicam.exe prints. Plain C, no WDK headers.
 #pragma once
 #include <stdint.h>
+#include "../../../src/core/cam_soc_profile.hxx"
 
 #define EPC_VERSION             0x01000100u     // 1.0.1.0
 
@@ -289,8 +290,8 @@ struct epc_gate {                               // the IFE streams at the SMMU
 // ---------------------------------------------------------------------------------------
 // The interface of qcsmmu.sys
 // ---------------------------------------------------------------------------------------
-#define EPC_CAMERA_BANK         19u             // of all IFE streams, see epicam diag
-#define EPC_SMMU_CLIENT         1u              // the camera, in the lists of qcsmmu.sys
+#define EPC_CAMERA_BANK         CAM_SOC_SM7325_SMMU_CAMERA_BANK     // of all IFE streams, see epicam diag
+#define EPC_SMMU_CLIENT         CAM_SOC_SM7325_SMMU_CAMERA_CLIENT   // the camera, in the lists of qcsmmu.sys
 #define EPC_SMMU_RECORDS        12u             // room for them in the answer of qcsmmu.sys
 #define EPC_LINK_MAX            4u
 #define EPC_LINK_BYTES          256u

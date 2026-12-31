@@ -5,10 +5,10 @@
 
 static int af_read(struct epc_core* core, struct epc_cycle* bus, struct epc_af* af)
 {
-    static const uint32_t sid[] = {0x52, 0x50, 0x51};
+    const struct cam_sensor_descriptor* desc = &g_cam_active_soc_profile->Sensors[core->Sensor];
     uint32_t* result[] = {&af->Macro, &af->Infinity, &af->MacroAgain, &af->InfinityAgain};
-    const uint32_t limit = core->Sensor == EPC_WIDE ? 4095u : 1023u;
-    af->Sid = sid[core->Sensor];
+    const uint32_t limit = desc->VcmMaxDac;
+    af->Sid = desc->EepromSid;
     for (af->Reads = 0; af->Reads < 4; ++af->Reads) {
         const int status = eeprom_word(core, bus, af->Sid, (af->Reads & 1) ? 0x94 : 0x92, result[af->Reads]);
         if (status != EPC_OK) return status;
@@ -66,8 +66,8 @@ uint32_t epc_focus_target(uint32_t infinity, uint32_t macro, uint32_t focus, int
 
 static int af_position(struct epc_core* core, struct epc_receiver_report* out, uint32_t code)
 {
-    const int wide = core->Sensor == EPC_WIDE;
-    const int status = vcm_write(core, &out->Sensor, wide ? 0 : 3, wide ? code << 4 : code, 1);
+    const struct cam_sensor_descriptor* desc = &g_cam_active_soc_profile->Sensors[core->Sensor];
+    const int status = vcm_write(core, &out->Sensor, desc->VcmPosReg, code << desc->VcmPosShift, 1);
     if (status == EPC_OK) {
         out->Af.CurrentDac = code;
         out->Af.Positioned = 1;
@@ -77,7 +77,7 @@ static int af_position(struct epc_core* core, struct epc_receiver_report* out, u
 
 static int af_move(struct epc_core* core, struct epc_receiver_report* out, uint32_t target, int park)
 {
-    const uint32_t step = core->Sensor == EPC_WIDE ? 32u : 8u;
+    const uint32_t step = g_cam_active_soc_profile->Sensors[core->Sensor].VcmStep;
     while (out->Af.CurrentDac != target) {
         const uint32_t at = out->Af.CurrentDac;
         const uint32_t next = at + step < target ? at + step : target + step < at ? at - step : target;
@@ -94,6 +94,7 @@ static int af_move(struct epc_core* core, struct epc_receiver_report* out, uint3
 static int af_start(struct epc_core* core, const struct epc_capture_request* q, struct epc_receiver_report* out)
 {
     struct epc_af* af = &out->Af;
+    const struct cam_sensor_descriptor* desc = &g_cam_active_soc_profile->Sensors[core->Sensor];
     const int wide = core->Sensor == EPC_WIDE;
     int status = af_read(core, &out->Sensor, af);
     if (status != EPC_OK) return status;
@@ -101,12 +102,12 @@ static int af_start(struct epc_core* core, const struct epc_capture_request* q, 
     status = epc_check(core);
     if (status != EPC_OK) return status;
     epc_pin_drive(core, EPC_ROLE_VAF, 1);
-    epc_delay(core, wide ? 10010 : 1010);
+    epc_delay(core, desc->VcmEnableDelayUs);
     status = epc_check(core);
-    if (status == EPC_OK) status = vcm_write(core, &out->Sensor, 2, wide ? 0 : 2, 0);
+    if (status == EPC_OK) status = vcm_write(core, &out->Sensor, desc->VcmActiveReg, desc->VcmActiveVal, 0);
     // Stock delayUs=100. Allow a full 10 ms after active-mode ACK on this board
     // before the first position word (NACK observed at the stock delay).
-    if (status == EPC_OK && wide) epc_delay(core, 10000);
+    if (status == EPC_OK && desc->VcmPostActiveDelayUs) epc_delay(core, desc->VcmPostActiveDelayUs);
     if (status == EPC_OK && !wide) status = vcm_write(core, &out->Sensor, 6, 0x40, 0);
     if (status == EPC_OK && !wide) status = vcm_write(core, &out->Sensor, 7, 0x7A, 0);
     if (status == EPC_OK) status = af_position(core, out, af->Infinity);

@@ -12,7 +12,7 @@ set "INCLUDE=%INCLUDE%;%KIT%\Include\10.0.28000.0\ucrt;%KIT%\Include\10.0.28000.
 set "LIB=%LIB%;%KIT%\Lib\10.0.28000.0\ucrt\x64;%KIT%\Lib\10.0.28000.0\um\x64"
 for %%D in ("%~dp0..") do set "ROOT=%%~fD"
 set "TESTS=%~1"
-if not defined TESTS set "TESTS=spmi_test flash_test driver_test cli_test"
+if not defined TESTS set "TESTS=spmi_test flash_test driver_test cli_test cam_soc_profile_test"
 for %%T in (%TESTS%) do call :run %%T || exit /b 1
 echo HOST_TESTS_OK: %TESTS%
 exit /b 0

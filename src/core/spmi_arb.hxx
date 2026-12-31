@@ -13,14 +13,18 @@
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
+#include "cam_soc_profile.hxx"
 
 namespace epi {
 namespace flash {
 
 // Physical addresses from the device tree of the phone, qcom,spmi@c440000.
-inline constexpr uint64_t kCorePhys = 0x0C440000, kChnlsPhys = 0x0C600000, kObsrvrPhys = 0x0E600000, kCnfgPhys = 0x0C40A000;
-inline constexpr uint32_t kCoreSize = 0x1100;
-inline constexpr uint32_t kEe = 0;                          // qcom,ee: the application processor
+inline constexpr uint64_t kCorePhys = cam::kActiveCamSocProfile.flash.spmiCoreBase;
+inline constexpr uint64_t kChnlsPhys = cam::kActiveCamSocProfile.flash.spmiChnlsBase;
+inline constexpr uint64_t kObsrvrPhys = cam::kActiveCamSocProfile.flash.spmiObsrvrBase;
+inline constexpr uint64_t kCnfgPhys = cam::kActiveCamSocProfile.flash.spmiCnfgBase;
+inline constexpr uint32_t kCoreSize = cam::kActiveCamSocProfile.flash.spmiCoreSize;
+inline constexpr uint32_t kEe = cam::kActiveCamSocProfile.flash.spmiEe; // qcom,ee: the application processor
 
 inline constexpr uint32_t kCoreVersion = 0x000;
 inline constexpr uint32_t kCoreApidMap = 0x900;             // + 4 * APID

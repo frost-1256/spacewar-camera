@@ -231,7 +231,7 @@ static int wide_qsc(struct epc_core* core, struct epc_cycle* bus, struct epc_qsc
                 uint32_t words[EPC_CCI_WORDS], data = 0;
                 status = epc_check(core);
                 if (status != EPC_OK) return status;
-                epc_cci_pack_read(0x50, 0x1E30 + offset, 32, words);
+                epc_cci_pack_read(g_cam_active_soc_profile->Sensors[EPC_WIDE].EepromSid, 0x1E30 + offset, 32, words);
                 status = transfer(core,bus,1,words,EPC_CCI_WORDS,read_done[master]);
                 if (status != EPC_OK) return status;
                 // Nine FIFO words, below the threshold. Skip the leading SID.
@@ -272,7 +272,7 @@ static int wide_qsc(struct epc_core* core, struct epc_cycle* bus, struct epc_qsc
 static int vcm_write(struct epc_core* core, struct epc_cycle* bus, uint32_t reg, uint32_t data, int word)
 {
     uint32_t packet = (word ? 0x39u : 0x29u) | (reg << 8);
-    uint32_t words[5] = {CMD_SET_PARAM | (0x0Cu << 4), CMD_LOCK, 0, CMD_UNLOCK, CMD_REPORT};
+    uint32_t words[5] = {CMD_SET_PARAM | (g_cam_active_soc_profile->Sensors[core->Sensor].VcmSid << 4), CMD_LOCK, 0, CMD_UNLOCK, CMD_REPORT};
     int status;
     if (word) packet |= ((data >> 8) << 16) | ((data & 255u) << 24);
     else packet |= data << 16;

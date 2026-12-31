@@ -64,21 +64,24 @@ void Unmap(DeviceContext* context)
 
 bool MapFor(DeviceContext* context, epc_mode mode, ULONG sensor, ULONG flags = 0)
 {
-    const ULONG cci = epc_sensor_table[sensor].Cci;
+    const auto& soc = epi::cam::kActiveCamSocProfile;
+    const auto& sens = soc.sensors[sensor];
+    const ULONG cciBase = soc.cciBase + soc.cciStride * sens.cciBus;
+    const ULONG phyBase = soc.csiphyBase + soc.csiphyStride * sens.csiphyIndex;
     const bool write = mode != EPC_MODE_DIAG;
-    if (mode == EPC_MODE_TBU) return Map(context, EPC_VOTE_PHYS, EPC_PAGE, true);
+    if (mode == EPC_MODE_TBU) return Map(context, soc.voteBase, EPC_PAGE, true);
     if (mode == EPC_MODE_RECEIVER || mode == EPC_MODE_CAPTURE) {
-        return Map(context, EPC_GCC_PHYS, EPC_GCC_SIZE, true) && Map(context, EPC_CAMCC_PHYS, EPC_CAMCC_SIZE, true) && Map(context, EPC_TLMM_PHYS, EPC_TLMM_SIZE, true) &&
-               Map(context, EPC_CCI_PHYS(cci), EPC_PAGE, true) && Map(context, EPC_PHY_PHYS(epc_receiver_table[sensor].Phy), EPC_PHY_SIZE, true) && Map(context, EPC_VFE_PHYS, EPC_VFE_SIZE, true) &&
-               Map(context, EPC_REFGEN_PHYS, EPC_PAGE, true) && Map(context, EPC_SMMU_PHYS, EPC_SMMU_SIZE, false) &&
-               (mode == EPC_MODE_RECEIVER || Map(context, EPC_VOTE_PHYS, EPC_PAGE, (flags & (EPC_CAPTURE_TBU | EPC_CAPTURE_TBU_CLKS)) != 0)) &&
-               ((flags & EPC_CAPTURE_QOS) == 0 || Map(context, EPC_CAMNOC_PHYS, EPC_CAMNOC_SIZE, true));
+        return Map(context, soc.gccBase, soc.gccSize, true) && Map(context, soc.camccBase, soc.camccSize, true) && Map(context, soc.tlmmBase, soc.tlmmSize, true) &&
+               Map(context, cciBase, EPC_PAGE, true) && Map(context, phyBase, soc.csiphySize, true) && Map(context, soc.vfeLite0Base, soc.vfeLite0Size, true) &&
+               Map(context, soc.refgenBase, EPC_PAGE, true) && Map(context, soc.smmuBase, soc.smmuSize, false) &&
+               (mode == EPC_MODE_RECEIVER || Map(context, soc.voteBase, EPC_PAGE, (flags & (EPC_CAPTURE_TBU | EPC_CAPTURE_TBU_CLKS)) != 0)) &&
+               ((flags & EPC_CAPTURE_QOS) == 0 || Map(context, soc.camnocBase, soc.camnocSize, true));
     }
-    bool ok = Map(context, EPC_GCC_PHYS, write ? EPC_GCC_SIZE : EPC_GCC_DIAG_SIZE, write) && Map(context, EPC_CAMCC_PHYS, EPC_CAMCC_SIZE, write);
-    if (mode == EPC_MODE_PROBE) return ok && Map(context, EPC_TLMM_PHYS, EPC_TLMM_SIZE, true) && Map(context, EPC_CCI_PHYS(cci), EPC_PAGE, true);
-    ok = ok && Map(context, EPC_CPAS_PHYS, EPC_PAGE, false) && Map(context, EPC_CCI_PHYS(0), EPC_PAGE, false) && Map(context, EPC_CCI_PHYS(1), EPC_PAGE, false);
-    if (mode == EPC_MODE_DIAG) ok = ok && Map(context, EPC_TLMM_PHYS, EPC_TLMM_SIZE, false) && Map(context, EPC_SMMU_PHYS, EPC_SMMU_SIZE, false) && Map(context, EPC_VOTE_PHYS, EPC_PAGE, false) && Map(context, EPC_NOC_RCG_PHYS, EPC_PAGE, false) &&
-                                         ((flags & EPC_DIAG_TBU_STATUS) == 0 || Map(context, EPC_TCU_PHYS, EPC_PAGE, false));
+    bool ok = Map(context, soc.gccBase, write ? soc.gccSize : soc.gccDiagSize, write) && Map(context, soc.camccBase, soc.camccSize, write);
+    if (mode == EPC_MODE_PROBE) return ok && Map(context, soc.tlmmBase, soc.tlmmSize, true) && Map(context, cciBase, EPC_PAGE, true);
+    ok = ok && Map(context, soc.cpasBase, EPC_PAGE, false) && Map(context, soc.cci0Base, EPC_PAGE, false) && Map(context, soc.cci1Base, EPC_PAGE, false);
+    if (mode == EPC_MODE_DIAG) ok = ok && Map(context, soc.tlmmBase, soc.tlmmSize, false) && Map(context, soc.smmuBase, soc.smmuSize, false) && Map(context, soc.voteBase, EPC_PAGE, false) && Map(context, soc.nocRcgBase, EPC_PAGE, false) &&
+                                         ((flags & EPC_DIAG_TBU_STATUS) == 0 || Map(context, soc.tcuBase, EPC_PAGE, false));
     return ok;
 }
 

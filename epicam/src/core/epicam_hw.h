@@ -5,32 +5,33 @@
 // gdsc-regulator.c, pinctrl-yupik.c, cam_cci_*.c, arm-smmu.h).
 #pragma once
 #include <stdint.h>
+#include "../../../src/core/cam_soc_profile.hxx"
 
 #define EPC_BIT(n) (1u << (n))
 
-// Physical windows
-#define EPC_GCC_PHYS            0x00126000u     // GCC 0x00100000 + 0x26000
-#define EPC_GCC_SIZE            0x1000u         // camera
-#define EPC_GCC_DIAG_SIZE       0x2000u         // camera and display, read-only
-#define EPC_VOTE_PHYS           0x0017D000u     // GCC page with the votes for the translation units
-#define EPC_NOC_RCG_PHYS        0x00109000u     // GCC page with the clock sources of the multimedia fabric, read-only
-#define EPC_CAMCC_PHYS          0x0AD00000u
-#define EPC_CAMCC_SIZE          0x10000u
-#define EPC_TLMM_PHYS           0x0F100000u
-#define EPC_TLMM_SIZE           0x6D000u        // GPIO 0..108
-#define EPC_CPAS_PHYS           0x0AC40000u
-#define EPC_CCI_PHYS(n)         (0x0AC4A000u + 0x1000u * (n))
-#define EPC_PHY_PHYS(n)         (0x0ACE0000u + 0x2000u * (n))   // CSIPHY
-#define EPC_PHY_SIZE            0x2000u
-#define EPC_VFE_PHYS            0x0ACC4000u     // IFE Lite 0, with its CSID at +0x4000
-#define EPC_VFE_SIZE            0x5000u
-#define EPC_CSID_PHYS           (EPC_VFE_PHYS + 0x4000u)
-#define EPC_CAMNOC_PHYS         0x0AC9F000u
-#define EPC_CAMNOC_SIZE         0x8000u         // as far as the ACPI tables claim it
-#define EPC_REFGEN_PHYS         0x088E7000u
-#define EPC_TCU_PHYS            0x151DA000u     // status of the translation units, only on request
-#define EPC_SMMU_PHYS           0x15000000u
-#define EPC_SMMU_SIZE           0x100000u
+// Physical windows (sourced from cam_soc_profile.hxx)
+#define EPC_GCC_PHYS            CAM_SOC_SM7325_GCC_BASE         // GCC 0x00100000 + 0x26000
+#define EPC_GCC_SIZE            CAM_SOC_SM7325_GCC_SIZE         // camera
+#define EPC_GCC_DIAG_SIZE       CAM_SOC_SM7325_GCC_DIAG_SIZE    // camera and display, read-only
+#define EPC_VOTE_PHYS           CAM_SOC_SM7325_VOTE_BASE        // GCC page with the votes for the translation units
+#define EPC_NOC_RCG_PHYS        CAM_SOC_SM7325_NOC_RCG_BASE     // GCC page with the clock sources of the multimedia fabric, read-only
+#define EPC_CAMCC_PHYS          CAM_SOC_SM7325_CAMCC_BASE
+#define EPC_CAMCC_SIZE          CAM_SOC_SM7325_CAMCC_SIZE
+#define EPC_TLMM_PHYS           CAM_SOC_SM7325_TLMM_BASE
+#define EPC_TLMM_SIZE           CAM_SOC_SM7325_TLMM_SIZE        // GPIO 0..108
+#define EPC_CPAS_PHYS           CAM_SOC_SM7325_CPAS_BASE
+#define EPC_CCI_PHYS(n)         (CAM_SOC_SM7325_CCI_BASE + CAM_SOC_SM7325_CCI_STRIDE * (n))
+#define EPC_PHY_PHYS(n)         (CAM_SOC_SM7325_CSIPHY_BASE + CAM_SOC_SM7325_CSIPHY_STRIDE * (n))   // CSIPHY
+#define EPC_PHY_SIZE            CAM_SOC_SM7325_CSIPHY_SIZE
+#define EPC_VFE_PHYS            CAM_SOC_SM7325_VFE_LITE0_BASE   // IFE Lite 0, with its CSID at +0x4000
+#define EPC_VFE_SIZE            CAM_SOC_SM7325_VFE_LITE0_SIZE
+#define EPC_CSID_PHYS           (EPC_VFE_PHYS + CAM_SOC_SM7325_CSID_LITE0_OFF)
+#define EPC_CAMNOC_PHYS         CAM_SOC_SM7325_CAMNOC_BASE
+#define EPC_CAMNOC_SIZE         CAM_SOC_SM7325_CAMNOC_SIZE      // as far as the ACPI tables claim it
+#define EPC_REFGEN_PHYS         CAM_SOC_SM7325_REFGEN_BASE
+#define EPC_TCU_PHYS            CAM_SOC_SM7325_TCU_BASE         // status of the translation units, only on request
+#define EPC_SMMU_PHYS           CAM_SOC_SM7325_SMMU_BASE
+#define EPC_SMMU_SIZE           CAM_SOC_SM7325_SMMU_SIZE
 #define EPC_PAGE                0x1000u
 
 // GCC

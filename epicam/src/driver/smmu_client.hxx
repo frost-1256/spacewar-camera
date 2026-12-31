@@ -7,6 +7,7 @@
 // Everything runs at PASSIVE_LEVEL under HwLock. What was acquired is given back in reverse order. If one of these calls
 // fails, the rest stays as it is: nobody can tell then what the bank still points to.
 #pragma once
+#include "../../../src/core/cam_soc_profile.hxx"
 
 namespace smmu {
 
@@ -164,14 +165,14 @@ inline bool Open(Client* client, epc_smmu_provider* out)
     if (out->IsIommu != 0) return Failed(&out->Result, EPC_SMMU_IS_IOMMU, EPC_M_CHECK, 1);
     if (!Complete(i)) return Failed(&out->Result, EPC_SMMU_NO_PROVIDER, EPC_M_CHECK, 0);
     BankList banks = {};
-    status = i.GetContextBankConfig(i.Context, EPC_SMMU_CLIENT, &banks);
+    status = i.GetContextBankConfig(i.Context, epi::cam::kActiveCamSocProfile.smmuCameraClientId, &banks);
     if (!NT_SUCCESS(status)) return Failed(&out->Result, EPC_SMMU_CALL, EPC_M_CONFIG, static_cast<ULONG>(status));
     out->RecordCount = static_cast<uint32_t>(banks.Count);
     if (banks.Count > EPC_SMMU_RECORDS) return Failed(&out->Result, EPC_SMMU_NO_BANK, EPC_M_CONFIG, out->RecordCount);
     for (ULONG n = 0; n < out->RecordCount; ++n) {
         const BankRecord& r = banks.Record[n];
         out->Record[n] = {r.Bank, r.Handle ? 1u : 0u, r.Flags};
-        if (r.Bank == EPC_CAMERA_BANK && !client->Bank) client->Bank = r.Handle;
+        if (r.Bank == epi::cam::kActiveCamSocProfile.smmuCameraBank && !client->Bank) client->Bank = r.Handle;
     }
     if (!client->Bank) return Failed(&out->Result, EPC_SMMU_NO_BANK, EPC_M_CONFIG, out->RecordCount);
     return true;
@@ -201,7 +202,7 @@ inline bool Map(Client* client, const epc_io& io, PMDL mdl, ULONG size, epc_smmu
     out->Length = size;
     if (size > kRegionSize) return Failed(&out->Result, EPC_SMMU_ADDRESS, EPC_M_NONE, size);
     ReadClocks(io, out->MmuClkBefore);
-    if (!epc_read_bank(&io, EPC_CAMERA_BANK, &out->Before)) return Failed(&out->Result, EPC_SMMU_STATE, EPC_M_BEFORE, 0);
+    if (!epc_read_bank(&io, epi::cam::kActiveCamSocProfile.smmuCameraBank, &out->Before)) return Failed(&out->Result, EPC_SMMU_STATE, EPC_M_BEFORE, 0);
     if ((out->Before.Sctlr & EPC_SCTLR_M) != 0) return Failed(&out->Result, EPC_SMMU_BUSY, EPC_M_BEFORE, out->Before.Sctlr);
     if (out->Before.Stage != EPC_STAGE1_DISABLED_BYPASS || out->Before.Gfsr != 0) return Failed(&out->Result, EPC_SMMU_STATE, EPC_M_BEFORE, out->Before.Gfsr);
     done(EPC_M_BEFORE);
@@ -224,7 +225,7 @@ inline bool Map(Client* client, const epc_io& io, PMDL mdl, ULONG size, epc_smmu
     out->AddressHigh = static_cast<uint32_t>(address >> 32);
     if (address == kNoAddress || address < kRegionStart || address % EPC_PAGE != 0 || address > 0xFFFFFFFFull - size) return Failed(&out->Result, EPC_SMMU_ADDRESS, EPC_M_ADDRESS, out->AddressLow);
     done(EPC_M_ADDRESS);
-    (void)epc_read_bank(&io, EPC_CAMERA_BANK, &out->Mapped);
+    (void)epc_read_bank(&io, epi::cam::kActiveCamSocProfile.smmuCameraBank, &out->Mapped);
     ReadClocks(io, out->MmuClkMapped);
     if (!epc_bank_translates(&out->Mapped)) return Failed(&out->Result, EPC_SMMU_STATE, EPC_M_MAPPED, out->Mapped.Sctlr);
     done(EPC_M_MAPPED);
@@ -255,7 +256,7 @@ inline bool Unmap(Client* client, const epc_io& io, epc_smmu_mapping* out)
     if (!call(i.VcmFree(client->Vcm), EPC_M_FREE)) return false;
     client->Vcm = nullptr;
     // qcsmmu.sys only clears SCTLR.M. TTBR0 and TCR keep values that have no effect then.
-    (void)epc_read_bank(&io, EPC_CAMERA_BANK, &out->After);
+    (void)epc_read_bank(&io, epi::cam::kActiveCamSocProfile.smmuCameraBank, &out->After);
     ReadClocks(io, out->MmuClkAfter);
     if (out->After.Stage != EPC_STAGE1_DISABLED_BYPASS || out->After.Gfsr != 0) (void)Failed(&out->Unwind, EPC_SMMU_STATE, EPC_M_AFTER, out->After.Sctlr);
     return true;
