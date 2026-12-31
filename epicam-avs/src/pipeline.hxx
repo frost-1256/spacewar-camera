@@ -80,6 +80,7 @@ void IspThread(void* param)
         KeWaitForSingleObject(&ispReady,Executive,KernelMode,FALSE,nullptr);
         ULONGLONG sof;
         unsigned slot,wanted=0;                 // bit = Picture
+        bool capture=false;
         {
             Guard lock(dataLock);
             if (e.Hw.Abort) break;
@@ -94,8 +95,12 @@ void IspThread(void* param)
             e.Skipped+=live.Retired-consumed-1;
             consumed=live.Retired;
             sof=live.Timestamp;
+            const auto& ctl=settings[e.Sensor].Control;
+            const bool afReady=!waitAf || e.Sensor==EPC_FRONT || !e.Hw.Report.Af.Valid ||
+                (live.Search.Serial==ctl.Serial && live.Search.Settled) || (sof>=armed && sof-armed>=3500000);
+            capture=trigger==2 && !stillSeq && sof>=after && afReady;
             for (unsigned i=0;i<2;++i) if (outputs[i].Run && due(outputs[i])) wanted|=1u<<Picture(outputs[i].Format);
-            if (trigger==2 && !stillSeq && sof>=after) wanted|=1u<<Picture(outputs[2].Format);
+            if (capture) wanted|=1u<<Picture(outputs[2].Format);
             for (unsigned i=0;i<kFormats;++i) if (!e.Frames[i]) wanted&=~(1u<<i);
             if (!wanted) continue;
             live.Held=slot=live.Latest;
@@ -122,7 +127,7 @@ void IspThread(void* param)
         const auto ready=[&](const Output& out) { return (wanted&(1u<<Picture(out.Format)))!=0; };
         for (unsigned i=0;i<2;++i) if (outputs[i].Run && due(outputs[i]) && ready(outputs[i])) Deliver(outputs[i],e.Frames[Picture(outputs[i].Format)],consumed,sof);
         auto& photo=outputs[2];
-        if (trigger==2 && !stillSeq && sof>=after && ready(photo)) {
+        if (trigger==2 && !stillSeq && capture && ready(photo)) {
             const unsigned of=Picture(photo.Format);
             if (photo.Run) Deliver(photo,e.Frames[of],consumed,sof);
             if (photo.Last==consumed) trigger=0;
@@ -214,6 +219,7 @@ bool SingleShot(Engine& e)
     const epc_still preview={e.Live.Isp,e.Live.GainQ8,r.Af.CurrentDac,nullptr,nullptr,nullptr};
     const auto search=e.Live.Search;
     const auto meter=e.Live.Meter;
+    const auto aeActive=e.Live.AeActive;
     epc_layout_of(profile,0,&layout);
     epc_stream_stop(&e.Live);
     if (!r.Quiet) return false;
@@ -281,7 +287,9 @@ bool SingleShot(Engine& e)
     if (h.Abort || r.Mapping.Unwind.Status || !MapFrames(e,e.Layout)) return false;
     if (epc_stream_resume(&e.Live,&h.Core,&io,e.Profile,&e.Dma,&h.Smmu,&r,&preview)!=EPC_OK) return false;
     e.Live.Search=search;
+    e.Live.Search.Changed=0;
     e.Live.Meter=meter;
+    e.Live.AeActive=aeActive;
     return true;
 }
 
@@ -293,7 +301,23 @@ void PollThread(void* param)
     auto& s=settings[e.Sensor];
     auto io=Adapter(h);
     KeSetPriorityThread(KeGetCurrentThread(),LOW_REALTIME_PRIORITY-1);
-    e.Failed=epc_stream_start(&live,&h.Core,&io,e.Profile,&e.Dma,&h.Smmu,&h.Report)!=EPC_OK;
+    if (e.HasSeed) {
+        e.Failed=epc_stream_resume(&live,&h.Core,&io,e.Profile,&e.Dma,&h.Smmu,&h.Report,&e.Seed.Still)!=EPC_OK;
+        if (!e.Failed) {
+            const auto pauseFrames=live.Search.Pause;
+            live.AeActive=e.Seed.AeActive;
+            live.Meter=e.Seed.Meter;
+            if (e.Sensor!=EPC_FRONT && e.Seed.Still.Dac && e.Seed.Search.Phase) {
+                live.Search=e.Seed.Search;
+                live.Search.Pause=pauseFrames;
+                live.Search.Changed=0;
+                if (live.Search.Serial==s.Control.Serial && live.Search.Settled)
+                    s.State=live.Search.Phase==EPC_SEARCH_DONE && !live.Search.Score ? 4u : 3u;
+            }
+        }
+    } else {
+        e.Failed=epc_stream_start(&live,&h.Core,&io,e.Profile,&e.Dma,&h.Smmu,&h.Report)!=EPC_OK;
+    }
     e.StartStatus=e.Failed ? STATUS_IO_DEVICE_ERROR : STATUS_SUCCESS;
     KeSetEvent(&e.Started,IO_NO_INCREMENT,FALSE);
     const LONGLONG pause=epc_mode_table[e.Profile].FrameUs<20000 ? -5000 : -10000;     // 60 and 120 frames: twice as often
@@ -301,19 +325,30 @@ void PollThread(void* param)
         bool take;
         {
             Guard lock(dataLock);
-            if (trigger==3 && !e.Switching && IoNowUs(nullptr)-armed>=2000000) trigger=0;
+            const auto now=IoNowUs(nullptr);
+            if (trigger==3 && !e.Switching && now>=armed && now-armed>=4000000) trigger=0;
             if (trigger==3 && outputs[2].Run) {
-                // Wait for a KS destination before interrupting preview. Do not
-                // hold a stream pointer across the hardware transition.
-                auto* leading=KsPinGetLeadingEdgeStreamPointer(outputs[2].Pin,KSSTREAM_POINTER_STATE_LOCKED);
-                if (leading) {
-                    KsStreamPointerUnlock(leading,FALSE);
-                    e.Switching=true;
+                const bool afBusy=e.Sensor!=EPC_FRONT && h.Report.Af.Valid &&
+                    !(live.Search.Serial==s.Control.Serial && live.Search.Settled) &&
+                    (now<armed || now-armed<3500000);
+                // Wait for a KS destination (and any active AF sweep) before interrupting preview.
+                // Do not hold a stream pointer across the hardware transition.
+                if (!afBusy) {
+                    auto* leading=KsPinGetLeadingEdgeStreamPointer(outputs[2].Pin,KSSTREAM_POINTER_STATE_LOCKED);
+                    if (leading) {
+                        KsStreamPointerUnlock(leading,FALSE);
+                        e.Pending.Mean=live.Meter.Y;
+                        e.Pending.Control.Isp=live.Isp;
+                        e.Pending.Control.Isp.Lines=StillLines(e.Profile,epc_profile_of(e.Sensor,1),live.Isp.Lines);
+                        e.Pending.Control.GainQ8=live.GainQ8;
+                        e.Pending.Control.Dac=h.Report.Af.CurrentDac;
+                        e.Switching=true;
+                    }
                 }
             }
             if (trigger!=3 || !outputs[2].Run) e.Switching=false;
             const auto old=live.Retired;
-            s.Control.Freeze=trigger==1 || (trigger==2 && IoNowUs(nullptr)<after+150000);
+            s.Control.Freeze=trigger==1 || (trigger==2 && !waitAf && now<after+150000);
             if (epc_stream_step(&live,&s.Control)!=EPC_OK) { e.Failed=true; break; }
             if (old!=live.Retired) {
                 if (e.Sensor && live.Search.Serial==s.Control.Serial) {
@@ -341,6 +376,21 @@ void PollThread(void* param)
     ZwWaitForSingleObject(e.Isp,FALSE,nullptr);
     {
         Guard lock(dataLock);
+        // Snapshot BEFORE epc_stream_stop() calls af_stop(), which parks h.Report.Af.CurrentDac at Infinity.
+        if (live.Retired || e.HasSeed) {
+            auto& saved=s.Saved;
+            if (live.Retired) {
+                saved.Still={live.Isp,live.GainQ8,h.Report.Af.CurrentDac,nullptr,nullptr,nullptr};
+                saved.Search=live.Search;
+                saved.Meter=live.Meter;
+                saved.AeActive=live.AeActive;
+                saved.Profile=e.Profile;
+            } else {
+                saved=e.Seed;
+            }
+            saved.AtUs=IoNowUs(nullptr);
+            saved.Valid=true;
+        }
         Dark(s);
         trigger=0;
         Finish(s,e.Failed ? STATUS_IO_DEVICE_ERROR : STATUS_CANCELLED);
@@ -410,6 +460,7 @@ NTSTATUS Launch(unsigned camera)
     const auto profile=epc_profile_of(camera,Select(camera,needs)+1);
     const bool single=wishes[camera][2] && formats[wishes[camera][2]-1].W>=8000;
     if (engine && !engine->Hw.Abort && (engine->Profile==profile || (!single && Covers(engine->Profile,needs)))) return STATUS_SUCCESS;
+    const bool switching=engine && !engine->Hw.Abort && engine->Sensor==camera;
     Drain();                                    // one that has failed, or whose mode is too small for a new pin
     if (poisoned) return STATUS_DEVICE_HARDWARE_ERROR;
     auto* e=static_cast<Engine*>(ExAllocatePool2(POOL_FLAG_NON_PAGED,sizeof(Engine),kTag));
@@ -423,6 +474,25 @@ NTSTATUS Launch(unsigned camera)
         auto& s=settings[camera];
         s.Profile=profile;
         if (s.Control.Lines) s.Control.Lines=LinesOf(profile,s.Exposure);       // the same time in other lines
+        const auto now=IoNowUs(nullptr);
+        if (s.Saved.Valid && (switching || (now>=s.Saved.AtUs && now-s.Saved.AtUs<=5000000ull))) {
+            e->Seed=s.Saved;
+            if (s.Control.Lines) e->Seed.Still.Isp.Lines=s.Control.Lines;
+            else if (s.Saved.Still.Isp.Lines) e->Seed.Still.Isp.Lines=StillLines(s.Saved.Profile,profile,s.Saved.Still.Isp.Lines);
+            if (s.Control.GainQ8) e->Seed.Still.GainQ8=s.Control.GainQ8;
+            if (!e->Seed.Still.GainQ8) e->Seed.Still.GainQ8=512;
+            e->Seed.Still.Isp.Gain=epc_gain_code(camera,e->Seed.Still.GainQ8);
+            if (s.Control.Kelvin) {
+                const ULONG k=s.Control.Kelvin<2500 ? 2500 : s.Control.Kelvin>8000 ? 8000 : s.Control.Kelvin;
+                e->Seed.Still.Isp.Red=4096+(k-2500)*4096/5500;
+                e->Seed.Still.Isp.Green=4096;
+                e->Seed.Still.Isp.Blue=4096+(8000-k)*6144/5500;
+            }
+            e->Seed.Profile=profile;
+            if (s.Saved.Profile!=profile && e->Seed.Search.Phase==EPC_SEARCH_DONE && e->Seed.Search.Settled)
+                e->Seed.Search.Rebase=1;
+            e->HasSeed=true;
+        }
     }
     KeClearEvent(&ispReady);
     KeInitializeEvent(&e->Exit,NotificationEvent,FALSE);

@@ -218,7 +218,9 @@ NTSTATUS Trigger(PIRP irp,PKSIDENTIFIER prop,PVOID buffer)
             s.TorchMode=0;
             s.LightOwner=NT_SUCCESS(status) ? filter : nullptr;
         }
-        after=IoNowUs(nullptr)+(fire && NT_SUCCESS(status) ? 34000 : 0);
+        const bool lit=fire && NT_SUCCESS(status);
+        after=IoNowUs(nullptr)+(lit ? 34000 : 0);
+        waitAf=!lit;
         trigger=2; // missing/busy flash still delivers the photo
     } else {
         Guard lock(dataLock);

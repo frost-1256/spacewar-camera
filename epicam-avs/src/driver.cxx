@@ -15,12 +15,21 @@ struct Guard {
     explicit Guard(KMUTEX& m):M(&m) { KeWaitForSingleObject(M,Executive,KernelMode,FALSE,nullptr); }
     ~Guard() { KeReleaseMutex(M,FALSE); }
 };
+struct SavedState {
+    epc_still Still;
+    epc_search Search;
+    epc_meter Meter;
+    unsigned Profile, AeActive;
+    ULONGLONG AtUs;
+    bool Valid;
+};
 struct Settings {
     epc_controls Control;
     LONG Brightness, Exposure;
     ULONG FlashMode, TorchMode, State, Result;
     unsigned Profile;                           // of the last start, for exposure times
     PKSFILTER Pending, LightOwner;
+    SavedState Saved;
 };
 struct Output {
     PKSPIN Pin;
@@ -51,6 +60,8 @@ struct Engine {
     volatile LONG Busy, Next, Bad;              // threads at work, next band, a band that failed
     bool Switching;                             // poller owns Live, DMA and render helpers
     Shot Pending;
+    SavedState Seed;
+    bool HasSeed;
     epc_qsc Qsc; // validated once per engine, uploaded after every sensor reset
     unsigned Epoch;
     bool Quit;                                  // for the helpers
@@ -122,6 +133,7 @@ void Finish(Settings& s,NTSTATUS result)
     }
 }
 ULONG trigger; // 1=request, 2=waiting for post-pulse SOF, 3=single shot
+bool waitAf;   // true when trigger==2 did not fire flash and should wait for AF settle
 ULONGLONG after,armed,stillSof;
 unsigned stillSeq;
 // Static lifetime allows KS Process callbacks to signal without dereferencing

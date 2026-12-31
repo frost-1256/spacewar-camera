@@ -35,7 +35,27 @@ static int integrate(struct receiver* r, const struct epc_isp_state* next)
 void epc_search_step(struct epc_search* a, const struct epc_controls* c, uint32_t score)
 {
     static const uint32_t steps[EPC_SEARCH_DONE] = {0, 100, 25, 8}, reach[EPC_SEARCH_DONE] = {0, 0, 100, 24};
+    if (a->Rebase) {
+        a->Rebase = 0;
+        if (a->Phase == EPC_SEARCH_DONE && a->Settled && score) {
+            a->Score = score;
+            a->Changed = 0;
+        }
+    }
     if (c->Serial != a->Serial || !a->Phase) {
+        if (c->Serial != a->Serial && a->Phase && c->FocusMode == EPC_LOCK) {
+            a->Serial = c->Serial;
+            a->Settled = 1;
+            a->Wait = a->Changed = 0;
+            return;
+        }
+        if (c->Serial != a->Serial && a->Phase == EPC_SEARCH_DONE && a->Settled && a->Score &&
+            (c->FocusMode == EPC_AUTO || c->FocusMode == EPC_CONTINUOUS) &&
+            (score > a->Score ? score - a->Score : a->Score - score) <= a->Score / 2 + 32) {
+            a->Serial = c->Serial;
+            a->Wait = a->Changed = 0;
+            return;
+        }
         a->Serial = c->Serial;
         a->Phase = 1;
         a->End = 1000;

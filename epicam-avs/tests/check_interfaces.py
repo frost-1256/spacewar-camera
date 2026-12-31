@@ -34,7 +34,7 @@ assert "EPC_SLOT_SIZE" not in pipeline and "EPC_ROOM_SIZE" not in pipeline and "
 assert pipeline.count("PsCreateSystemThread(") == 1 and "OBJ_KERNEL_HANDLE" in pipeline
 assert pipeline.count("poisoned=true") == 1 and "if (Unsafe(r.Quiet!=0,h.Stuck,r.Mapping.Unwind.Status)) poisoned=true;" in pipeline
 assert "KSPIN_FLAG_INITIATE_PROCESSING_ON_EVERY_ARRIVAL" in formats
-assert "1.0.0.7" in inf and "FILEVERSION 1,0,0,7" in (src / "version.rc").read_text()
+assert "1.0.0.9" in inf and "FILEVERSION 1,0,0,9" in (src / "version.rc").read_text()
 assert "d.DataRanges=rangesOf[camera][id];" in formats and "p.InstancesPossible=1" in formats
 assert not re.search(r"[0-9A-Fa-f]{40}", (src / "build_epicam_avs.cmd").read_text())
 print("PASS: three reference GUIDs, nine INF registrations, names, categories, PLD order, pin formats")

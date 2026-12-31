@@ -37,11 +37,24 @@ int epc_stream_resume(struct epc_live* s, struct epc_core* core, const struct ep
     s->AeWait = EPC_AE_DELAY;
     s->Isp.Gain = epc_gain_code(sensor,s->GainQ8);
     s->Isp.Red = s->Isp.Green = s->Isp.Blue = 4096;
-    if (seed && sensor!=EPC_FRONT) {
-        s->Isp = seed->Isp;
-        s->GainQ8 = seed->GainQ8;
-        q.Flags = out->Flags = EPC_RING_PATH | EPC_CAPTURE_RING | EPC_CAPTURE_DAC;
-        q.Focus = seed->Dac;
+    if (seed) {
+        const uint32_t maxLines = epc_format_table[profile].ExposureMax;
+        if (seed->Isp.Lines) s->Isp.Lines = bounded(seed->Isp.Lines, 1, maxLines);
+        if (seed->GainQ8) {
+            s->GainQ8 = bounded(seed->GainQ8, 256, EPC_LIVE_GAIN_MAX(sensor));
+            s->Isp.Gain = epc_gain_code(sensor, s->GainQ8);
+        }
+        if (seed->Isp.Red >= 2048 && seed->Isp.Red <= 16384 &&
+            seed->Isp.Green >= 2048 && seed->Isp.Green <= 16384 &&
+            seed->Isp.Blue >= 2048 && seed->Isp.Blue <= 16384) {
+            s->Isp.Red = seed->Isp.Red;
+            s->Isp.Green = seed->Isp.Green;
+            s->Isp.Blue = seed->Isp.Blue;
+        }
+        if (sensor!=EPC_FRONT && seed->Dac) {
+            q.Flags = out->Flags = EPC_RING_PATH | EPC_CAPTURE_RING | EPC_CAPTURE_DAC;
+            q.Focus = seed->Dac;
+        }
     }
     out->Profile = profile;
     epc_begin(core,io,EPC_MODE_CAPTURE,sensor,q.Flags,&out->Trace);

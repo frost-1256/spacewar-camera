@@ -196,6 +196,7 @@ struct epc_controls {
 struct epc_search {
     uint32_t Serial, Position, Phase, Best, Score, End, Wait, Changed, Settled;
     uint32_t Pause;                                         // frames until a move of the lens shows, 0: two
+    uint32_t Rebase;                                        // adopt next settled score after a sensor mode switch
 };
 // Internal single-shot controls, never read from an IOCTL.
 #define EPC_QSC_SIZE 3072u

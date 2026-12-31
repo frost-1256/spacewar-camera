@@ -848,11 +848,159 @@ static void Bench(unsigned camera)
         printf("camera %u mode %u %4dx%-4d %3u fps, median x64 us: one thread %6lld, eight %6lld\n",camera,epc_mode_table[p].Stock,z.W,z.H,r.Fps,single,parallel);
     }
 }
+// Mode switch preserves converged AWB, scaled exposure, gain and rear VCM DAC
+static void ModeSwitchResume()
+{
+    const struct { unsigned From, To, Camera, Lines, GainQ8, Red, Blue, Dac; bool InvertAf; } cases[]={
+        {3,4,0,600,640,7100,6200,0,false},        // Front 2304x1296 -> 4608x3456 (no VCM, must still preserve AE/AWB!)
+        {1,6,1,900,768,6800,5900,500,false},      // Wide 2048x1152 -> 4096x3072
+        {2,11,2,1500,512,5600,6400,478,false},    // UW 2032x1536 -> 4080x3072
+        {1,6,1,900,768,6800,5900,0,true},         // Wide with Dac=0 and Macro<Infinity must stay at Infinity
+    };
+    for (const auto& c : cases) {
+        Soc soc;
+        soc.Phone();
+        if (c.InvertAf) { soc.Eeprom[0]=soc.Eeprom[2]=0x123; soc.Eeprom[1]=soc.Eeprom[3]=0x345; }
+        soc.Camera=static_cast<int>(c.Camera);
+        soc.Use(kModes[c.To-3]);
+        soc.Ring=soc.VotesAllowed=soc.Ife0Allowed=soc.MmuClksAllowed=soc.DmaTranslated=true;
+        AllowReceiver(soc,true);
+        soc.MapBank(true);
+        const Before before(soc);
+        epc_layout layout;
+        epc_layout_of(c.To,1,&layout);
+        std::vector<uint8_t> dma(layout.Size);
+        auto io=IoOf(soc);
+        epc_dma ring{soc.DmaHost=dma.data(),soc.DmaPhysical=0x100000,1,soc.DmaSize=layout.Size,[](void*,uint32_t){}};
+        epc_live live{};
+        epc_core core{};
+        auto report=std::make_unique<epc_receiver_report>();
+        auto scratch=std::make_unique<epc_smmu>();
+        const unsigned scaled=StillLines(c.From,c.To,c.Lines);
+        epc_still seed{{scaled,0,c.Red,4096,c.Blue},c.GainQ8,c.Dac,nullptr,nullptr,nullptr};
+        CHECK(epc_stream_resume(&live,&core,&io,c.To,&ring,scratch.get(),report.get(),&seed)==EPC_OK);
+        CHECK(live.Isp.Lines==scaled && live.GainQ8==c.GainQ8 && live.Isp.Gain==epc_gain_code(c.Camera,c.GainQ8));
+        CHECK(live.Isp.Red==c.Red && live.Isp.Green==4096 && live.Isp.Blue==c.Blue);
+        CHECK(soc.Sensor[0x202]*256+soc.Sensor[0x203]==scaled);
+        CHECK(soc.Sensor[0x204]*256+soc.Sensor[0x205]==epc_gain_code(c.Camera,c.GainQ8));
+        if (c.Camera!=EPC_FRONT && c.Dac) {
+            CHECK((report->Flags&EPC_CAPTURE_DAC)!=0 && report->Af.CurrentDac==c.Dac);
+        } else {
+            CHECK((report->Flags&EPC_CAPTURE_DAC)==0);
+            if (c.Camera==EPC_FRONT) CHECK(soc.Lens.empty());
+            else CHECK(report->Af.CurrentDac==report->Af.Infinity);
+        }
+        epc_stream_stop(&live);
+        CHECK(report->Quiet && !report->Teardown.Status && !soc.DmaPossible());
+        before.CheckRestored(soc);
+    }
+    // Invalid zero/out-of-range seed fields fall back safely to mode defaults
+    Soc soc;
+    soc.Phone();
+    soc.Camera=0;
+    soc.Use(kModes[4-3]);
+    soc.Ring=soc.VotesAllowed=soc.Ife0Allowed=soc.MmuClksAllowed=soc.DmaTranslated=true;
+    AllowReceiver(soc,true);
+    soc.MapBank(true);
+    epc_layout layout;
+    epc_layout_of(4,1,&layout);
+    std::vector<uint8_t> dma(layout.Size);
+    auto io=IoOf(soc);
+    epc_dma ring{soc.DmaHost=dma.data(),soc.DmaPhysical=0x100000,1,soc.DmaSize=layout.Size,[](void*,uint32_t){}};
+    epc_live live{};
+    epc_core core{};
+    auto report=std::make_unique<epc_receiver_report>();
+    auto scratch=std::make_unique<epc_smmu>();
+    epc_still bad{{0,0,0,4096,30000},0,0,nullptr,nullptr,nullptr};
+    CHECK(epc_stream_resume(&live,&core,&io,4,&ring,scratch.get(),report.get(),&bad)==EPC_OK);
+    CHECK(live.Isp.Lines==epc_mode_table[4].Lines && live.GainQ8==512 && live.Isp.Red==4096 && live.Isp.Green==4096 && live.Isp.Blue==4096);
+    epc_stream_stop(&live);
+    CHECK(report->Quiet && !report->Teardown.Status);
+}
+// Simulates Windows Camera shutter sequence: converged preview -> FOCUSMODE AUTO / LOCK / CONTINUOUS,
+// mode switch snapshot before epc_stream_stop() (af_stop parks CurrentDac at Infinity), and Rebase on new profile.
+static void ShutterFocus()
+{
+    // 1. Converged CONTINUOUS -> AUTO (same scene): must NOT reset Position to 0 (Infinity)
+    epc_search a{};
+    epc_controls c{0,0,0,EPC_CONTINUOUS,0,1,0};
+    for (int i=0;i<90 && !a.Settled;++i) {
+        const int d=int(a.Position)-640;
+        epc_search_step(&a,&c,1000000-d*d);
+    }
+    CHECK(a.Settled && a.Phase==EPC_SEARCH_DONE && a.Position==642 && a.Score>999000);
+    const auto lockedPos=a.Position, lockedScore=a.Score;
+    c.FocusMode=EPC_AUTO; ++c.Serial;
+    epc_search_step(&a,&c,lockedScore*8/10);
+    CHECK(a.Serial==c.Serial && a.Settled && a.Phase==EPC_SEARCH_DONE && a.Position==lockedPos && a.Score==lockedScore);
+    // 2. AUTO -> LOCK -> CONTINUOUS (same scene): stays locked at lockedPos with no reset to 0
+    c.FocusMode=EPC_LOCK; ++c.Serial;
+    epc_search_step(&a,&c,0);
+    CHECK(a.Serial==c.Serial && a.Settled && a.Phase==EPC_SEARCH_DONE && a.Position==lockedPos && a.Score==lockedScore);
+    c.FocusMode=EPC_CONTINUOUS; ++c.Serial;
+    epc_search_step(&a,&c,lockedScore*9/10);
+    CHECK(a.Serial==c.Serial && a.Settled && a.Phase==EPC_SEARCH_DONE && a.Position==lockedPos && a.Score==lockedScore);
+    // 3. Cross-profile mode switch with Rebase=1 + AUTO: adopts new profile score without jumping to Infinity
+    a.Rebase=1;
+    c.FocusMode=EPC_AUTO; ++c.Serial;
+    epc_search_step(&a,&c,20000);   // drastically different scale (e.g. binned -> unbinned), must rebase instead of sweeping
+    CHECK(!a.Rebase && a.Serial==c.Serial && a.Settled && a.Phase==EPC_SEARCH_DONE && a.Position==lockedPos && a.Score==20000);
+    // 4. Genuine scene change on AUTO (no Rebase): must sweep from 0 to re-acquire focus
+    c.FocusMode=EPC_AUTO; ++c.Serial;
+    epc_search_step(&a,&c,100);
+    CHECK(a.Serial==c.Serial && !a.Settled && a.Phase==1 && a.Position==0);
+    // 5. Verify af_stop() overwrites CurrentDac with Infinity (proving snapshot must happen BEFORE epc_stream_stop)
+    for (unsigned camera : {1u,2u}) {
+        const unsigned from=epc_profile_of(camera,0), to=camera==1 ? 6u : 11u;
+        const unsigned targetDac=500;
+        Soc soc;
+        soc.Phone();
+        soc.Camera=static_cast<int>(camera);
+        soc.Ring=soc.VotesAllowed=soc.Ife0Allowed=soc.MmuClksAllowed=soc.DmaTranslated=true;
+        AllowReceiver(soc,true);
+        soc.MapBank(true);
+        epc_layout layout;
+        epc_layout_of(from,1,&layout);
+        std::vector<uint8_t> dma(layout.Size);
+        auto io=IoOf(soc);
+        epc_dma ring{soc.DmaHost=dma.data(),soc.DmaPhysical=0x100000,1,soc.DmaSize=layout.Size,[](void*,uint32_t){}};
+        epc_live live{};
+        epc_core core{};
+        auto report=std::make_unique<epc_receiver_report>();
+        auto scratch=std::make_unique<epc_smmu>();
+        epc_still pre{{700,0,6800,4096,5900},768,targetDac,nullptr,nullptr,nullptr};
+        CHECK(epc_stream_resume(&live,&core,&io,from,&ring,scratch.get(),report.get(),&pre)==EPC_OK);
+        CHECK(report->Af.CurrentDac==targetDac);
+        const epc_still savedBeforeStop{live.Isp,live.GainQ8,report->Af.CurrentDac,nullptr,nullptr,nullptr};
+        epc_stream_stop(&live);
+        CHECK(report->Af.Parked && report->Af.CurrentDac==report->Af.Infinity && report->Af.CurrentDac!=targetDac);
+        // Resuming the target still profile with savedBeforeStop keeps the converged DAC, not Infinity
+        Soc next;
+        next.Phone();
+        next.Camera=static_cast<int>(camera);
+        next.Use(kModes[to-3]);
+        next.Ring=next.VotesAllowed=next.Ife0Allowed=next.MmuClksAllowed=next.DmaTranslated=true;
+        AllowReceiver(next,true);
+        next.MapBank(true);
+        epc_layout nextLayout;
+        epc_layout_of(to,1,&nextLayout);
+        std::vector<uint8_t> nextDma(nextLayout.Size);
+        auto nextIo=IoOf(next);
+        epc_dma nextRing{next.DmaHost=nextDma.data(),next.DmaPhysical=0x100000,1,next.DmaSize=nextLayout.Size,[](void*,uint32_t){}};
+        auto nextReport=std::make_unique<epc_receiver_report>();
+        epc_still scaled=savedBeforeStop;
+        scaled.Isp.Lines=StillLines(from,to,savedBeforeStop.Isp.Lines);
+        CHECK(epc_stream_resume(&live,&core,&nextIo,to,&nextRing,scratch.get(),nextReport.get(),&scaled)==EPC_OK);
+        CHECK(nextReport->Af.CurrentDac==targetDac && live.Isp.Red==6800 && live.Isp.Blue==5900);
+        epc_stream_stop(&live);
+        CHECK(nextReport->Quiet && !nextReport->Teardown.Status);
+    }
+}
 // Without an argument every part but the benchmark, each in a process of its own at the same time.
 int main(int argc,char** argv)
 {
     static const struct { const char* Name; void (*Run)(); } parts[]={
-        {"qsc",Qsc},{"stage3",Stage3},{"policy",Policy},{"exposure",Exposure},{"focus",Sharpness},{"sweep",Sweep},{"broken",Broken},{"bands",Bands},
+        {"qsc",Qsc},{"stage3",Stage3},{"resume",ModeSwitchResume},{"shutterfocus",ShutterFocus},{"policy",Policy},{"exposure",Exposure},{"focus",Sharpness},{"sweep",Sweep},{"broken",Broken},{"bands",Bands},
         {"run0",[] { for (unsigned f=0;f<3;++f) Run(0,f); }},{"run1",[] { for (unsigned f=0;f<3;++f) Run(1,f); }},{"run2",[] { for (unsigned f=0;f<3;++f) Run(2,f); }},
         {"modes",Modes},{"late30",[] { Late(0); }},{"late120",[] { Late(8); }},
         {"bench",[] { for (unsigned i=0;i<3;++i) Bench(i); }}};
